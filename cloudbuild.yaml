@@ -1,0 +1,39 @@
+# CI/CD: test -> build -> push -> deploy. Trigger on push to main.
+# Substitutions _VECTOR_INDEX_ID / _VECTOR_INDEX_ENDPOINT_ID are set on the trigger.
+substitutions:
+  _REGION: us-central1
+  _REPO: docanalyst
+  _SERVICE: docanalyst
+  _SA: docanalyst-run
+  _VECTOR_INDEX_ID: ""
+  _VECTOR_INDEX_ENDPOINT_ID: ""
+
+steps:
+  - id: test
+    name: python:3.12-slim
+    entrypoint: bash
+    args: ["-c", "pip install -q uv && uv pip install --system -q '.[dev]' && pytest -q"]
+
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA", "."]
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA"]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
+      - --region=${_REGION}
+      - --service-account=${_SA}@$PROJECT_ID.iam.gserviceaccount.com
+      - --no-allow-unauthenticated
+      - --update-env-vars=BACKEND=vertex,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_REGION},VECTOR_INDEX_ID=${_VECTOR_INDEX_ID},VECTOR_INDEX_ENDPOINT_ID=${_VECTOR_INDEX_ENDPOINT_ID},AUTH_MODE=google_id_token,ENABLE_CLOUD_TRACE=true
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
